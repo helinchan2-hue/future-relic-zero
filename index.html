@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0d0a14" />
+  <title>未来遗物调查局：零号失踪者</title>
+  <link rel="stylesheet" href="./css/main.css" />
+</head>
+<body>
+  <canvas id="gl"></canvas>          <!-- ARCH3D（W4 追加）：3D 背景层，z-index:0，#app 之下 -->
+  <div id="app">
+    <header id="hud">
+      <div id="hud-year"></div>        <!-- 当前年份显示：2026 / 2049 波动 -->
+      <div id="hud-countdown"></div>   <!-- 未来追踪倒计时 MM:SS -->
+      <div id="hud-status"></div>      <!-- 模糊状态语：证据链稳定 / 未来波动加剧 -->
+    </header>
+    <main id="screen"></main>          <!-- 场景工作区，场景模块唯一挂载点 -->
+    <nav id="dock">                    <!-- 底部工具入口：档案/时间线/通讯/07 -->
+      <button data-dock="archive">档案</button>
+      <button data-dock="timeline">时间线</button>
+      <button data-dock="comms">通讯</button>
+      <button data-dock="seven">07</button>
+    </nav>
+    <div id="overlay"></div>           <!-- 未来消息、弹窗、秘密页 -->
+    <div id="fx"></div>                <!-- 全屏故障特效层 -->
+  </div>
+  <!-- ARCH3D（W4 追加）：探索⇄终端 模式切换（仅 3D 激活时显示，见 body.world3d-on） -->
+  <button id="mode-toggle" type="button">探索</button>
+  <noscript>本终端需要启用 JavaScript 才能运行。</noscript>
+  <script type="module">
+    // 入口：等待 DOM 就绪后启动引擎（模块脚本默认延迟执行，此时尚未触发 DOMContentLoaded）
+    import { Game } from "./js/engine.js";
+    window.addEventListener("DOMContentLoaded", () => Game.init());
+  </script>
+  <script type="module">
+    // ============================================================
+    // ARCH3D（W4 追加）：3D 探索层引导。全程 try/catch 降级——
+    // 任何一步失败都不影响经典终端流程（硬性规则 1）。
+    // ============================================================
+    import { Game } from "./js/engine.js";
+    (async () => {
+      try {
+        const { World3D } = await import("./js/3d/engine3d.js");
+        const { resolveEnv } = await import("./js/3d/environments.js");
+        World3D.init(document.getElementById("gl"));
+        if (!World3D.ok) return; // WebGL 不可用：静默回退经典模式
+
+        window.__world3d_active = true; // engine.js goto() 重定向钩子的开关
+        document.body.classList.add("world3d-on");
+
+        const toggle = document.getElementById("mode-toggle");
+        const syncToggle = (exploring) => {
+          toggle.textContent = exploring ? "终端" : "探索";
+        };
+        // 探索⇄终端：切换 body.world-explore 类并同步 World3D 模式
+        toggle.addEventListener("click", () => {
+          try {
+            const exploring = document.body.classList.toggle("world-explore");
+            World3D.setMode(exploring ? "explore" : "background");
+            syncToggle(exploring);
+          } catch { /* 降级：保持现状 */ }
+        });
+
+        // 3D 氛围联动：非 world3d 场景 → 切换环境并退回背景环绕；
+        // world3d 场景的 explore 模式由场景自身负责（world3d.js）
+        Game.on("scene", ({ id }) => {
+          try {
+            if (id === "world3d") return;
+            document.body.classList.remove("world-explore");
+            syncToggle(false);
+            const env = resolveEnv(Game);
+            if (World3D.current !== env) World3D.load(env);
+            World3D.setMode("background");
+          } catch { /* 降级：保持现状 */ }
+        });
+
+        // 剧情上下文注入：environments.resolveEnvVariant(envId, ctx) 据快照
+        // 解析阶段变体（灯光/雾/粒子/人物随剧情变化）。快照为浅拷贝只读视图。
+        World3D.setContextProvider(() => ({
+          scene: Game.state.scene,
+          flags: Game.state.flags,
+          evidence: Game.state.evidence,
+          vars: Game.state.vars,
+        }));
+
+        window.addEventListener("resize", () => {
+          try { World3D.resize(); } catch { /* 降级 */ }
+        });
+
+        // 初始环境（此时 Game.init 尚未跑，scene 为存档恢复前的默认值；
+        // 恢复后的场景切换会经上面的 scene 监听再次校准，load 有幂等守卫）
+        const env0 = resolveEnv(Game);
+        if (Game.state.scene !== "world3d" && World3D.current !== env0) {
+          World3D.load(env0);
+          World3D.setMode("background");
+        }
+      } catch { /* 模块缺失 / WebGL 异常：整个 3D 层静默缺席 */ }
+    })();
+  </script>
+</body>
+</html>
